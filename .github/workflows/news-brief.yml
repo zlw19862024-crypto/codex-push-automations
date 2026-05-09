@@ -4,7 +4,7 @@ on:
   schedule:
     # Run often; the script gates delivery to 10:00, 13:00, 16:00, 19:00, 22:00 Asia/Shanghai.
     # This avoids missed top-of-hour GitHub schedule events.
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
