@@ -1,0 +1,39 @@
+name: Douyin Skincare Push
+
+on:
+  schedule:
+    # Run often; the script gates delivery to 10:00 Asia/Shanghai.
+    # This avoids missed top-of-hour GitHub schedule events.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push-douyin-skincare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore topic history
+        uses: actions/cache@v4
+        with:
+          path: |
+            .douyin-topic-history.json
+            .douyin-run-state.json
+          key: douyin-topic-history-${{ github.run_id }}
+          restore-keys: |
+            douyin-topic-history-
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Generate and push skincare brief
+        env:
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+        run: node scripts/douyin_daily_push.js

@@ -1,0 +1,39 @@
+name: News Brief Push
+
+on:
+  schedule:
+    # Run often; the script gates delivery to 10:00, 13:00, 16:00, 19:00, 22:00 Asia/Shanghai.
+    # This avoids missed top-of-hour GitHub schedule events.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push-news-brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore 24h dedupe state
+        uses: actions/cache@v4
+        with:
+          path: |
+            .news_state.json
+            .news_run_state.json
+          key: news-state-${{ github.run_id }}
+          restore-keys: |
+            news-state-
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate and push news brief
+        env:
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+        run: python scripts/news_brief.py
