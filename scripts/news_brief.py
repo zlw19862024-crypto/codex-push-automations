@@ -19,7 +19,7 @@ TZ = ZoneInfo("Asia/Shanghai")
 STATE_PATH = os.environ.get("NEWS_STATE_PATH", ".news_state.json")
 RUN_STATE_PATH = os.environ.get("NEWS_RUN_STATE_PATH", ".news_run_state.json")
 MAX_STATE_AGE_HOURS = 24
-TARGET_HOURS = {10, 13, 16, 19, 22}
+TARGET_HOURS = (10, 13, 16, 19, 22)
 
 PRIMARY_QUERIES = [
     ("国际政治/地缘", "when:1d (site:reuters.com OR site:apnews.com OR site:bbc.com OR site:dw.com OR site:france24.com OR site:nhk.or.jp) world latest"),
@@ -309,19 +309,36 @@ def save_run_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2, sort_keys=True)
 
 
+def current_shanghai_time():
+    override = os.environ.get("FORCE_SHANGHAI_TIME")
+    if override:
+        return datetime.fromisoformat(override).astimezone(TZ)
+    return datetime.now(TZ)
+
+
 def should_run_now():
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
-        return True, None
-    now = datetime.now(TZ)
-    if now.hour not in TARGET_HOURS:
-        print(f"Skip: {now:%Y-%m-%d %H:%M:%S %Z} is outside target hours.")
-        return False, None
-    slot = now.strftime("%Y-%m-%d-%H")
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    if event_name not in {"schedule", "workflow_dispatch"}:
+        return True, []
+    now = current_shanghai_time()
+    due_slots = [f"{now:%Y-%m-%d}-{hour:02d}" for hour in TARGET_HOURS if now.hour >= hour]
+    if not due_slots:
+        if event_name == "workflow_dispatch":
+            print(f"Run: manual dispatch before the first target slot.")
+            return True, []
+        print(f"Skip: {now:%Y-%m-%d %H:%M:%S %Z} is before the first target slot.")
+        return False, []
+    if event_name == "workflow_dispatch":
+        print(f"Run: manual dispatch covering due slots through {due_slots[-1]}.")
+        return True, due_slots
     run_state = load_run_state()
-    if slot in set(run_state.get("slots", [])):
-        print(f"Skip: slot {slot} already pushed.")
-        return False, None
-    return True, slot
+    sent_slots = set(run_state.get("slots", []))
+    pending_slots = [slot for slot in due_slots if slot not in sent_slots]
+    if not pending_slots:
+        print(f"Skip: due slots already pushed through {due_slots[-1]}.")
+        return False, []
+    print(f"Run: covering pending slots {', '.join(pending_slots)}.")
+    return True, due_slots
 
 
 def select_news(ranked, state):
@@ -565,7 +582,7 @@ def main():
     if missing and os.environ.get("NEWS_DRY_RUN") != "1":
         raise SystemExit(f"missing required environment variables: {', '.join(missing)}")
 
-    should_run, slot = should_run_now()
+    should_run, covered_slots = should_run_now()
     if not should_run:
         return
 
@@ -583,9 +600,12 @@ def main():
     push_pushplus(brief)
     if os.environ.get("NEWS_DRY_RUN") != "1":
         save_state(state)
-        if slot:
+        if covered_slots:
             run_state = load_run_state()
-            run_state.setdefault("slots", []).append(slot)
+            existing_slots = run_state.setdefault("slots", [])
+            for slot in covered_slots:
+                if slot not in existing_slots:
+                    existing_slots.append(slot)
             save_run_state(run_state)
 
 

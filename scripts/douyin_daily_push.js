@@ -9,8 +9,9 @@ const ROOT = process.cwd();
 const CONFIG_PATH = path.join(ROOT, "config.env");
 const MEMORY_PATH = path.join(ROOT, "douyin-cloud-memory.md");
 const TOPIC_HISTORY_PATH = path.join(ROOT, ".douyin-topic-history.json");
-const RUN_STATE_PATH = path.join(ROOT, ".douyin-run-state.json");
+const RUN_STATE_PATH = process.env.DOUYIN_RUN_STATE_PATH || path.join(ROOT, ".douyin-run-state.json");
 const HOT_URL = "https://allhot.top/node/8";
+const TARGET_HOUR = 10;
 
 function redactUrl(value) {
   return String(value).replace(/key=[^&\s)]+/g, "key=<redacted>");
@@ -109,7 +110,7 @@ function nowShanghai() {
   }).format(new Date()).replace(/\//g, "-");
 }
 
-function shanghaiDateParts() {
+function shanghaiDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Shanghai",
     year: "numeric",
@@ -119,7 +120,7 @@ function shanghaiDateParts() {
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
-  }).formatToParts(new Date());
+  }).formatToParts(date);
   const get = (type) => parts.find((part) => part.type === type).value;
   return {
     year: get("year"),
@@ -127,6 +128,11 @@ function shanghaiDateParts() {
     day: get("day"),
     hour: get("hour"),
   };
+}
+
+function currentShanghaiDateParts() {
+  const override = process.env.FORCE_SHANGHAI_TIME;
+  return shanghaiDateParts(override ? new Date(override) : new Date());
 }
 
 function readRunState() {
@@ -143,18 +149,28 @@ function writeRunState(state) {
 }
 
 function shouldRunNow() {
-  if (process.env.GITHUB_EVENT_NAME !== "schedule") return { ok: true, slot: null };
-  const now = shanghaiDateParts();
-  if (Number(now.hour) !== 10) {
-    console.log(`Skip: ${now.year}-${now.month}-${now.day} ${now.hour}:xx CST is outside target hour.`);
+  const eventName = process.env.GITHUB_EVENT_NAME;
+  if (!["schedule", "workflow_dispatch"].includes(eventName)) return { ok: true, slot: null };
+  const now = currentShanghaiDateParts();
+  if (Number(now.hour) < TARGET_HOUR) {
+    if (eventName === "workflow_dispatch") {
+      console.log(`Run: manual dispatch before target hour.`);
+      return { ok: true, slot: null };
+    }
+    console.log(`Skip: ${now.year}-${now.month}-${now.day} ${now.hour}:xx CST is before target hour.`);
     return { ok: false, slot: null };
   }
-  const slot = `${now.year}-${now.month}-${now.day}-${now.hour}`;
+  const slot = `${now.year}-${now.month}-${now.day}-${String(TARGET_HOUR).padStart(2, "0")}`;
+  if (eventName === "workflow_dispatch") {
+    console.log(`Run: manual dispatch covering due slot ${slot}.`);
+    return { ok: true, slot };
+  }
   const state = readRunState();
   if ((state.slots || []).includes(slot)) {
     console.log(`Skip: slot ${slot} already pushed.`);
     return { ok: false, slot: null };
   }
+  console.log(`Run: covering pending slot ${slot}.`);
   return { ok: true, slot };
 }
 
@@ -550,7 +566,9 @@ async function main() {
     if (runGate.slot) {
       const runState = readRunState();
       runState.slots = runState.slots || [];
-      runState.slots.push(runGate.slot);
+      if (!runState.slots.includes(runGate.slot)) {
+        runState.slots.push(runGate.slot);
+      }
       writeRunState(runState);
     }
   }
